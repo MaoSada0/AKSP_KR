@@ -1,0 +1,500 @@
+openapi: 3.0.3
+info:
+  title: Student Materials Exchange Platform API
+  description: |
+    REST API для платформы обмена учебными материалами между студентами и преподавателями.
+    
+    Приложение позволяет:
+    - Создавать "бакеты" для группировки файлов
+    - Загружать и скачивать файлы
+    - Делиться материалами через публичные ссылки
+    
+    ## Архитектура
+    - Backend: Spring Boot 4.0 + Java 21
+    - Database: PostgreSQL 15
+    - Storage: MinIO (S3-compatible)
+    - Frontend: React 18 + TypeScript
+    
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:80/api
+    description: Локальная разработка (через Traefik)
+  - url: http://localhost:8080/api
+    description: Backend напрямую (для тестирования)
+  - url: https://api.example.com/api
+    description: Production сервер
+
+tags:
+  - name: Buckets
+    description: Операции с бакетами (контейнерами для файлов)
+  - name: Files
+    description: Операции с файлами
+
+paths:
+  /buckets:
+    get:
+      tags:
+        - Buckets
+      summary: Получить список всех бакетов
+      description: Возвращает список всех созданных бакетов с их метаданными и списком файлов
+      operationId: getAllBuckets
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BucketDto'
+              example:
+                - id: "550e8400-e29b-41d4-a716-446655440000"
+                  name: "Материалы по Математике"
+                  description: "Лекции и задания семестра 2025"
+                  createdBy: "Преподаватель Иванов И.И."
+                  createdAt: "2025-12-08T10:30:00Z"
+                  shareLink: "abc12345"
+                  files:
+                    - id: "660e8400-e29b-41d4-a716-446655440001"
+                      fileName: "lecture_01.pdf"
+                      contentType: "application/pdf"
+                      fileSize: 2048576
+                      uploadedBy: "Иванов И.И."
+                      uploadedAt: "2025-12-08T11:00:00Z"
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    
+    post:
+      tags:
+        - Buckets
+      summary: Создать новый бакет
+      description: Создает новый бакет с автоматически сгенерированной уникальной ссылкой для публичного доступа
+      operationId: createBucket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBucketRequest'
+            example:
+              name: "Курс по Программированию"
+              description: "Материалы для студентов 2 курса"
+              createdBy: "Петров П.П."
+      responses:
+        '201':
+          description: Бакет успешно создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BucketDto'
+              example:
+                id: "770e8400-e29b-41d4-a716-446655440002"
+                name: "Курс по Программированию"
+                description: "Материалы для студентов 2 курса"
+                createdBy: "Петров П.П."
+                createdAt: "2025-12-08T12:00:00Z"
+                shareLink: "xyz98765"
+                files: []
+        '400':
+          description: Некорректные данные запроса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                timestamp: "2025-12-08T12:00:00Z"
+                status: 400
+                error: "Bad Request"
+                message: "Name must not be blank"
+                path: "/api/buckets"
+        '500':
+          description: Внутренняя ошибка сервера
+
+  /buckets/{id}:
+    get:
+      tags:
+        - Buckets
+      summary: Получить бакет по ID
+      description: Возвращает детальную информацию о конкретном бакете и список его файлов
+      operationId: getBucketById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID бакета
+          schema:
+            type: string
+            format: uuid
+          example: "550e8400-e29b-41d4-a716-446655440000"
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BucketDto'
+        '404':
+          description: Бакет не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                timestamp: "2025-12-08T12:00:00Z"
+                status: 404
+                error: "Not Found"
+                message: "Bucket not found with id: 550e8400-e29b-41d4-a716-446655440000"
+                path: "/api/buckets/550e8400-e29b-41d4-a716-446655440000"
+
+  /buckets/share/{shareLink}:
+    get:
+      tags:
+        - Buckets
+      summary: Получить бакет по публичной ссылке
+      description: Публичный endpoint для доступа к бакету по короткой ссылке (для шаринга)
+      operationId: getBucketByShareLink
+      parameters:
+        - name: shareLink
+          in: path
+          required: true
+          description: Уникальная короткая ссылка (8 символов)
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 8
+          example: "abc12345"
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BucketDto'
+        '404':
+          description: Бакет с такой ссылкой не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /buckets/{id}/files:
+    get:
+      tags:
+        - Files
+      summary: Получить список файлов в бакете
+      description: Возвращает список всех файлов, загруженных в указанный бакет
+      operationId: getFilesByBucketId
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID бакета
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileDto'
+        '404':
+          description: Бакет не найден
+    
+    post:
+      tags:
+        - Files
+      summary: Загрузить файл в бакет
+      description: |
+        Загружает файл в указанный бакет. 
+        
+        Файл сохраняется в S3-совместимом хранилище (MinIO), а метаданные в PostgreSQL.
+        Генерируется уникальный S3 key в формате: `{bucketId}/{uuid}-{filename}`
+      operationId: uploadFile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID бакета
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+                - uploadedBy
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Файл для загрузки (максимум 100MB)
+                uploadedBy:
+                  type: string
+                  description: Имя пользователя, загружающего файл
+                  example: "Студент Сидоров С.С."
+      responses:
+        '201':
+          description: Файл успешно загружен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDto'
+              example:
+                id: "880e8400-e29b-41d4-a716-446655440003"
+                fileName: "assignment_01.pdf"
+                contentType: "application/pdf"
+                fileSize: 1024000
+                uploadedBy: "Студент Сидоров С.С."
+                uploadedAt: "2025-12-08T13:00:00Z"
+        '400':
+          description: Некорректный запрос (отсутствует файл или имя)
+        '404':
+          description: Бакет не найден
+        '413':
+          description: Файл слишком большой (>100MB)
+        '500':
+          description: Ошибка при загрузке файла в S3
+
+  /files/{id}/download-url:
+    get:
+      tags:
+        - Files
+      summary: Получить presigned URL для скачивания файла
+      description: |
+        Генерирует временный presigned URL для безопасного скачивания файла из S3.
+        
+        URL действителен в течение 1 часа и не требует авторизации.
+        Браузер пользователя скачивает файл напрямую из MinIO, минуя backend.
+      operationId: getFileDownloadUrl
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID файла
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Успешный ответ с presigned URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  downloadUrl:
+                    type: string
+                    format: uri
+                    description: Presigned URL для скачивания (действителен 1 час)
+                    example: "http://localhost:9000/student-materials/550e8400/.../file.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&..."
+        '404':
+          description: Файл не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /files/{id}:
+    delete:
+      tags:
+        - Files
+      summary: Удалить файл
+      description: |
+        Удаляет файл из бакета.
+        
+        Удаляются как метаданные из PostgreSQL, так и сам файл из MinIO S3.
+      operationId: deleteFile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID файла
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Файл успешно удален
+        '404':
+          description: Файл не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Ошибка при удалении файла из S3
+
+components:
+  schemas:
+    BucketDto:
+      type: object
+      description: DTO для передачи данных бакета через API
+      required:
+        - id
+        - name
+        - createdBy
+        - createdAt
+        - shareLink
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Уникальный идентификатор бакета
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        name:
+          type: string
+          description: Название бакета
+          minLength: 1
+          maxLength: 255
+          example: "Материалы по Математике"
+        description:
+          type: string
+          description: Описание бакета
+          nullable: true
+          example: "Лекции, практические задания и дополнительные материалы"
+        createdBy:
+          type: string
+          description: Имя создателя бакета
+          example: "Преподаватель Иванов И.И."
+        createdAt:
+          type: string
+          format: date-time
+          description: Дата и время создания бакета (ISO 8601)
+          example: "2025-12-08T10:30:00Z"
+        shareLink:
+          type: string
+          description: Уникальная короткая ссылка для публичного доступа
+          pattern: '^[a-zA-Z0-9]{8}$'
+          example: "abc12345"
+        files:
+          type: array
+          description: Список файлов в бакете
+          items:
+            $ref: '#/components/schemas/FileDto'
+          default: []
+
+    CreateBucketRequest:
+      type: object
+      description: Запрос на создание нового бакета
+      required:
+        - name
+        - createdBy
+      properties:
+        name:
+          type: string
+          description: Название бакета
+          minLength: 1
+          maxLength: 255
+          example: "Курс по Программированию"
+        description:
+          type: string
+          description: Описание бакета (опционально)
+          nullable: true
+          example: "Материалы для студентов 2 курса"
+        createdBy:
+          type: string
+          description: Имя создателя
+          minLength: 1
+          example: "Петров П.П."
+
+    FileDto:
+      type: object
+      description: DTO для передачи метаданных файла через API
+      required:
+        - id
+        - fileName
+        - fileSize
+        - uploadedBy
+        - uploadedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Уникальный идентификатор файла
+          example: "660e8400-e29b-41d4-a716-446655440001"
+        fileName:
+          type: string
+          description: Оригинальное имя файла
+          example: "lecture_01.pdf"
+        contentType:
+          type: string
+          description: MIME-тип файла
+          nullable: true
+          example: "application/pdf"
+        fileSize:
+          type: integer
+          format: int64
+          description: Размер файла в байтах
+          example: 2048576
+        uploadedBy:
+          type: string
+          description: Имя пользователя, загрузившего файл
+          example: "Иванов И.И."
+        uploadedAt:
+          type: string
+          format: date-time
+          description: Дата и время загрузки (ISO 8601)
+          example: "2025-12-08T11:00:00Z"
+
+    Error:
+      type: object
+      description: Стандартный формат ошибки (Spring Boot default)
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          description: Время возникновения ошибки
+          example: "2025-12-08T12:00:00Z"
+        status:
+          type: integer
+          description: HTTP статус код
+          example: 404
+        error:
+          type: string
+          description: Краткое описание HTTP статуса
+          example: "Not Found"
+        message:
+          type: string
+          description: Детальное описание ошибки
+          example: "Bucket not found with id: 550e8400-e29b-41d4-a716-446655440000"
+        path:
+          type: string
+          description: URL путь запроса
+          example: "/api/buckets/550e8400-e29b-41d4-a716-446655440000"
+
+  securitySchemes:
+    # В текущей версии (MVP) аутентификация не используется
+    # В production версии можно добавить:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT токен для аутентификации (планируется в следующей версии)
+
+# В MVP безопасность не применяется, но можно раскомментировать для production:
+# security:
+#   - bearerAuth: []
+
+externalDocs:
+  description: Полная документация проекта
+  url: https://github.com/your-repo/kr5
+
